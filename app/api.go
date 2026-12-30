@@ -12,7 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func RunApi(addr string, routes *chi.Mux) {
+func (a *Application) RunApi(addr string, routes *chi.Mux) {
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: routes,
