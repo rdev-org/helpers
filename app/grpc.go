@@ -21,6 +21,12 @@ type Application struct {
 	GRPCServer *grpc.Server
 }
 
+func NewGRPCServer() *grpc.Server {
+	return grpc.NewServer(
+		grpc.UnaryInterceptor(UnaryLogInterceptor),
+	)
+}
+
 func (a *Application) RunGRPC(cleanup func()) {
 	listener, err := net.Listen("tcp", a.Address)
 	if err != nil {
