@@ -3,6 +3,9 @@ package database
 import (
 	"database/sql"
 	"fmt"
+	"log"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -18,6 +21,32 @@ type DBConfig struct {
 	Debug        bool
 	MaxLifetime  time.Duration
 	MaxIdleTime  time.Duration
+}
+
+func NewDBConnect() *bun.DB {
+	maxOpen, err := strconv.Atoi(getEnv("DB_MAX_OPEN_CONNS", "25"))
+	if err != nil {
+		maxOpen = 25
+	}
+
+	maxIdle, err := strconv.Atoi(getEnv("DB_MAX_IDLE_CONNS", "5"))
+	if err != nil {
+		maxIdle = 5
+	}
+
+	conn, err := ConnectDB(DBConfig{
+		URL:          getEnv("DB_URL", ""),
+		MaxOpenConns: maxOpen,
+		MaxIdleConns: maxIdle,
+		Debug:        getEnv("DB_DEBUG", "false") == "true",
+		MaxLifetime:  1 * time.Hour,
+		MaxIdleTime:  30 * time.Minute,
+	})
+	if err != nil {
+		log.Fatalf("error connecting to database: %v\n", err)
+	}
+
+	return conn
 }
 
 func ConnectDB(conf DBConfig) (*bun.DB, error) {
@@ -40,4 +69,11 @@ func ConnectDB(conf DBConfig) (*bun.DB, error) {
 	}
 
 	return db, nil
+}
+
+func getEnv(key, fallback string) string {
+	if value, exists := os.LookupEnv(key); exists {
+		return value
+	}
+	return fallback
 }
