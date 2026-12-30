@@ -13,6 +13,9 @@ import (
 )
 
 func RunApi(addr string, routes *chi.Mux) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: routes,
