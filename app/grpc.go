@@ -6,64 +6,120 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 type Application struct {
-	Name       string
-	Address    string
-	GRPCServer *grpc.Server
+	Name            string
+	Address         string
+	GRPCServer      *grpc.Server
+	ShutdownTimeout time.Duration
 }
 
-func NewGRPCServer() *grpc.Server {
-	return grpc.NewServer(
-		grpc.UnaryInterceptor(UnaryLogInterceptor),
-	)
+func NewGRPCServer(opts ...grpc.ServerOption) *grpc.Server {
+	baseOpts := []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(
+			UnaryRecoveryInterceptor,
+			UnaryLogInterceptor,
+		),
+	}
+	baseOpts = append(baseOpts, opts...)
+	return grpc.NewServer(baseOpts...)
 }
 
-func (a *Application) RunGRPC(cleanup func()) {
-	listener, err := net.Listen("tcp", a.Address)
-	if err != nil {
-		log.Fatal("cannot start gRPC server: ", err)
+func (a *Application) RunGRPC(cleanup func()) error {
+	if a.GRPCServer == nil {
+		return errors.New("grpc server is nil")
 	}
 
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	listener, err := net.Listen("tcp", a.Address)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", a.Address, err)
+	}
 
-	go func(name, addr string, server *grpc.Server, lis net.Listener) {
-		fmt.Printf("%s server started on %s\n", name, addr)
-		if err := server.Serve(lis); err != nil {
-			if !errors.Is(err, grpc.ErrServerStopped) {
-				log.Fatalf("gRPC server error: %v", err)
-			}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	serveErrCh := make(chan error, 1)
+	go func() {
+		log.Printf("%s server started on %s", a.Name, a.Address)
+		if err := a.GRPCServer.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			serveErrCh <- fmt.Errorf("serve grpc: %w", err)
 		}
-	}(a.Name, a.Address, a.GRPCServer, listener)
+		close(serveErrCh)
+	}()
 
-	sig := <-sigChan
-	log.Printf("Received signal %v, shutting down...", sig)
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Printf("Shutdown signal received for %s, stopping gRPC server...", a.Name)
+	case err := <-serveErrCh:
+		runErr = err
+	}
 
-	a.GRPCServer.GracefulStop()
+	timeout := a.ShutdownTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		a.GRPCServer.GracefulStop()
+		close(stopped)
+	}()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	select {
+	case <-stopped:
+	case <-shutdownCtx.Done():
+		log.Printf("GracefulStop timed out after %s; forcing Stop()", timeout)
+		a.GRPCServer.Stop()
+		<-stopped
+	}
+
 	if cleanup != nil {
 		cleanup()
 	}
-	log.Println("Server stopped gracefully.")
+
+	log.Printf("%s server stopped.", a.Name)
+	return runErr
 }
 
-func UnaryLogInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+func UnaryRecoveryInterceptor(
+	ctx context.Context,
+	req any,
+	info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (resp any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[gRPC] PANIC recovered in %s: %v\n%s", info.FullMethod, r, debug.Stack())
+			err = status.Error(codes.Internal, "internal server error")
+		}
+	}()
+	return handler(ctx, req)
+}
+
+func UnaryLogInterceptor(
+	ctx context.Context,
+	req any,
+	info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (any, error) {
 	start := time.Now()
-
 	resp, err := handler(ctx, req)
-
 	duration := time.Since(start)
 	st, _ := status.FromError(err)
 
 	log.Printf("[gRPC] Method: %s | Duration: %v | Status: %v", info.FullMethod, duration, st.Code())
-
 	return resp, err
 }
