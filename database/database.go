@@ -1,9 +1,10 @@
 package database
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
@@ -21,52 +22,104 @@ type DBConfig struct {
 	Debug        bool
 	MaxLifetime  time.Duration
 	MaxIdleTime  time.Duration
+	PingTimeout  time.Duration
 }
 
-func NewDBConnect() *bun.DB {
-	maxOpen, err := strconv.Atoi(app.GetEnv("DB_MAX_OPEN_CONNS", "25"))
-	if err != nil {
-		maxOpen = 25
+func NewDBConnect(ctx context.Context) (*bun.DB, error) {
+	url := app.GetEnv("DB_URL", "")
+	if url == "" {
+		return nil, errors.New("DB_URL is required")
 	}
 
-	maxIdle, err := strconv.Atoi(app.GetEnv("DB_MAX_IDLE_CONNS", "5"))
+	maxOpen, err := parsePositiveIntEnv("DB_MAX_OPEN_CONNS", 25)
 	if err != nil {
-		maxIdle = 5
+		return nil, err
 	}
 
-	conn, err := ConnectDB(DBConfig{
-		URL:          app.GetEnv("DB_URL", ""),
+	maxIdle, err := parseNonNegativeIntEnv("DB_MAX_IDLE_CONNS", 5)
+	if err != nil {
+		return nil, err
+	}
+
+	debugEnabled, err := app.ParseBoolEnv("DB_DEBUG", false)
+	if err != nil {
+		return nil, err
+	}
+
+	return ConnectDB(ctx, DBConfig{
+		URL:          url,
 		MaxOpenConns: maxOpen,
 		MaxIdleConns: maxIdle,
-		Debug:        app.GetEnv("DB_DEBUG", "false") == "true",
+		Debug:        debugEnabled,
 		MaxLifetime:  1 * time.Hour,
 		MaxIdleTime:  30 * time.Minute,
+		PingTimeout:  5 * time.Second,
 	})
-	if err != nil {
-		log.Fatalf("error connecting to database: %v\n", err)
-	}
-
-	return conn
 }
 
-func ConnectDB(conf DBConfig) (*bun.DB, error) {
+func ConnectDB(ctx context.Context, conf DBConfig) (*bun.DB, error) {
+	if conf.URL == "" {
+		return nil, errors.New("database URL is required")
+	}
+
 	sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(conf.URL)))
 
-	sqldb.SetMaxOpenConns(conf.MaxOpenConns)
-	sqldb.SetMaxIdleConns(conf.MaxIdleConns)
-	sqldb.SetConnMaxLifetime(conf.MaxLifetime)
-	sqldb.SetConnMaxIdleTime(conf.MaxIdleTime)
+	if conf.MaxOpenConns > 0 {
+		sqldb.SetMaxOpenConns(conf.MaxOpenConns)
+	}
+	if conf.MaxIdleConns >= 0 {
+		sqldb.SetMaxIdleConns(conf.MaxIdleConns)
+	}
+	if conf.MaxLifetime > 0 {
+		sqldb.SetConnMaxLifetime(conf.MaxLifetime)
+	}
+	if conf.MaxIdleTime > 0 {
+		sqldb.SetConnMaxIdleTime(conf.MaxIdleTime)
+	}
 
 	db := bun.NewDB(sqldb, pgdialect.New())
+	if conf.Debug {
+		db.AddQueryHook(bundebug.NewQueryHook(
+			bundebug.WithEnabled(true),
+			bundebug.WithVerbose(true),
+		))
+	}
 
-	db.AddQueryHook(bundebug.NewQueryHook(
-		bundebug.WithEnabled(conf.Debug),
-		bundebug.WithVerbose(conf.Debug),
-	))
+	timeout := conf.PingTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("database unreachable: %w", err)
 	}
 
 	return db, nil
+}
+
+func parsePositiveIntEnv(key string, fallback int) (int, error) {
+	raw := app.GetEnv(key, "")
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("invalid %s=%q: must be a positive integer", key, raw)
+	}
+	return v, nil
+}
+
+func parseNonNegativeIntEnv(key string, fallback int) (int, error) {
+	raw := app.GetEnv(key, "")
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("invalid %s=%q: must be a non-negative integer", key, raw)
+	}
+	return v, nil
 }
