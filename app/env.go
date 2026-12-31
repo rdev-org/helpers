@@ -24,3 +24,27 @@ func ParseBoolEnv(key string, fallback bool) (bool, error) {
 	}
 	return parsed, nil
 }
+
+func ParsePositiveIntEnv(key string, fallback int) (int, error) {
+	raw := GetEnv(key, "")
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("invalid %s=%q: must be a positive integer", key, raw)
+	}
+	return v, nil
+}
+
+func ParseNonNegativeIntEnv(key string, fallback int) (int, error) {
+	raw := GetEnv(key, "")
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("invalid %s=%q: must be a non-negative integer", key, raw)
+	}
+	return v, nil
+}

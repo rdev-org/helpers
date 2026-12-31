@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/rdev-org/helpers/app"
@@ -31,12 +30,12 @@ func NewDBConnect(ctx context.Context) (*bun.DB, error) {
 		return nil, errors.New("DB_URL is required")
 	}
 
-	maxOpen, err := parsePositiveIntEnv("DB_MAX_OPEN_CONNS", 25)
+	maxOpen, err := app.ParsePositiveIntEnv("DB_MAX_OPEN_CONNS", 25)
 	if err != nil {
 		return nil, err
 	}
 
-	maxIdle, err := parseNonNegativeIntEnv("DB_MAX_IDLE_CONNS", 5)
+	maxIdle, err := app.ParseNonNegativeIntEnv("DB_MAX_IDLE_CONNS", 5)
 	if err != nil {
 		return nil, err
 	}
@@ -98,28 +97,4 @@ func ConnectDB(ctx context.Context, conf DBConfig) (*bun.DB, error) {
 	}
 
 	return db, nil
-}
-
-func parsePositiveIntEnv(key string, fallback int) (int, error) {
-	raw := app.GetEnv(key, "")
-	if raw == "" {
-		return fallback, nil
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil || v <= 0 {
-		return 0, fmt.Errorf("invalid %s=%q: must be a positive integer", key, raw)
-	}
-	return v, nil
-}
-
-func parseNonNegativeIntEnv(key string, fallback int) (int, error) {
-	raw := app.GetEnv(key, "")
-	if raw == "" {
-		return fallback, nil
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil || v < 0 {
-		return 0, fmt.Errorf("invalid %s=%q: must be a non-negative integer", key, raw)
-	}
-	return v, nil
 }
