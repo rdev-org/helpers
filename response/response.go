@@ -33,17 +33,26 @@ func ResponseParseGRPCError(w http.ResponseWriter, err error) {
 		log.Printf("Expected a gRPC status error, got %v", err)
 	}
 
-	ResponseError(w, parseGRPCCode(st.Code()), st.Message())
+	code, message := parseGRPCCode(st.Code())
+
+	if message == "" {
+		message = st.Message()
+	}
+
+	ResponseError(w, code, message)
 }
 
-func parseGRPCCode(code codes.Code) int {
+func parseGRPCCode(code codes.Code) (int, string) {
 	var statusCode int
+	var message string
+
 	switch code {
-	case 3:
+	case codes.InvalidArgument:
 		statusCode = http.StatusBadRequest
 	default:
 		statusCode = http.StatusInternalServerError
+		message = "Something went wrong"
 	}
 
-	return statusCode
+	return statusCode, message
 }
