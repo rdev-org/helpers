@@ -35,10 +35,28 @@ func NewDBConnect(ctx context.Context) (*bun.DB, error) {
 		return nil, err
 	}
 
-	maxIdle, err := app.ParseNonNegativeIntEnv("DB_MAX_IDLE_CONNS", 5)
+	maxIdle, err := app.ParsePositiveIntEnv("DB_MAX_IDLE_CONNS", 5)
 	if err != nil {
 		return nil, err
 	}
+
+	maxLifetime, err := app.ParsePositiveIntEnv("DB_MAX_LIFETIME", 1)
+	if err != nil {
+		return nil, err
+	}
+	maxLifetimeSec := time.Duration(maxLifetime) * time.Hour
+
+	maxIdleTime, err := app.ParsePositiveIntEnv("DB_MAX_IDLE_TIME", 1)
+	if err != nil {
+		return nil, err
+	}
+	maxIdleTimeSec := time.Duration(maxIdleTime) * time.Minute
+
+	pingTimeout, err := app.ParsePositiveIntEnv("DB_PING_TIMEOUT", 5)
+	if err != nil {
+		return nil, err
+	}
+	pingTimeoutSec := time.Duration(pingTimeout) * time.Second
 
 	debugEnabled, err := app.ParseBoolEnv("DB_DEBUG", false)
 	if err != nil {
@@ -50,9 +68,9 @@ func NewDBConnect(ctx context.Context) (*bun.DB, error) {
 		MaxOpenConns: maxOpen,
 		MaxIdleConns: maxIdle,
 		Debug:        debugEnabled,
-		MaxLifetime:  1 * time.Hour,
-		MaxIdleTime:  30 * time.Minute,
-		PingTimeout:  5 * time.Second,
+		MaxLifetime:  maxLifetimeSec,
+		MaxIdleTime:  maxIdleTimeSec,
+		PingTimeout:  pingTimeoutSec,
 	})
 }
 
